@@ -284,6 +284,20 @@ dronu z MAVROS. Poloha a orientácia dronu sa interpolujú na čas snímky
 neplatnú kalibráciu, chýbajúcu pózu v časovom intervale alebo PnP riešenie s
 veľkou reprojekčnou chybou. Jeho vstupom nie je Gazebo ground truth.
 
+Použité intrinzické parametre sa čítajú z `camera_info`; pri tomto svete sú
+`fx = fy ≈ 554,38 px`, `cx = 320 px`, `cy = 240 px` a skreslenie `D = 0`.
+Hodnota `fx` približne zodpovedá šírke obrazu 640 px a horizontálnemu FOV
+1,047 rad, ale uzol nepoužíva tento výpočet namiesto živých parametrov.
+Extrinzické parametre pochádzajú z oboch vnorených póz kamery v SDF: link
+`down_cam_link` je 0,03 m pod telom a senzor má voči linku pitch `+π/2`.
+Po vyjadrení ROS optical osi `(right, down, forward)` v tele FLU
+`(forward, left, up)` dostaneme
+`R_body_optical = [[0,-1,0],[-1,0,0],[0,0,-1]]`, reprezentovanú
+quaternionom `[√0.5, -√0.5, 0, 0]`. Celý prevod je
+`p_ENU = p_body + R_ENU_body (t_body_camera + R_body_optical p_optical)`.
+Numerické testy pokrývajú čelný aj šikmý pohľad; empirická kontrola pri
+kamere 5 m nad značkou dala priemernú chybu 5,4 cm.
+
 Výstup `~/target` je `geometry_msgs/msg/PointStamped`; jeho hlavička zachováva
 čas snímky a rámec lokálnej polohy MAVROS. Diagnostika `~/projection_status`
 uvádza stav `WAIT_CALIBRATION`, `WAIT_POSE`, `REJECTED` alebo `VALID`, spolu s
@@ -426,6 +440,21 @@ ros2 topic echo /drone_2/mavros/state
 `armed: true` spolu s `mode: RTL` znamená, že autopilot prijal návrat domov.
 Ak chceš opakovať skúšku s iným seedom, najprv korektne ukonči obe misie,
 MAVROS, SITL aj Gazebo a spusti čerstvý svet; napríklad použi `--seed 202`.
+
+```mermaid
+flowchart LR
+  I[Down camera image] --> V[MarkerVision: ArUco + SYSID match]
+  K[camera_info: K,D] --> L[MarkerLocalizer: solvePnP + transforms]
+  P[MAVROS local pose history] --> L
+  V -->|confirmed corners + image stamp| L
+  L -->|fresh ENU target| M[RoverMission: SEARCH / TRACKING]
+  M -->|bounded velocity setpoints| C[FlightNode / MAVROS]
+  C --> A[ArduPilot]
+  A -->|state + local pose| C
+  X[abort service] -->|stop setpoints / request RTL| C
+```
+
+Nasledujúci diagram ukazuje, ako sa rovnaký tok spúšťa nezávisle pre oba drony:
 
 ```mermaid
 flowchart LR
